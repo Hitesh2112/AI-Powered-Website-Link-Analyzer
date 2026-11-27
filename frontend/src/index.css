@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@keyframes grainShift {
+  0% { transform: translate(0, 0); }
+  50% { transform: translate(-1px, 1px); }
+  100% { transform: translate(1px, -1px); }
+}
+
+.film-grain {
+  background-image: radial-gradient(rgba(233, 195, 73, 0.06) 1px, transparent 0);
+  background-size: 3px 3px;
+  animation: grainShift 0.4s steps(2) infinite;
+}
+
+.vintage-vignette {
+  background: radial-gradient(
+    circle at 50% 42%,
+    rgba(64, 42, 26, 0.55) 0%,
+    rgba(27, 17, 11, 0.96) 72%,
+    #120B07 100%
+  );
+}
+
+.cyber-grid {
+  background-color: #070B14;
+  background-image:
+    linear-gradient(to right, rgba(0, 229, 255, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 229, 255, 0.055) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+@keyframes hangDrop {
+  0% { opacity: 0; transform: translateY(-64px) rotate(-8deg); }
+  65% { opacity: 1; transform: translateY(6px) rotate(3deg); }
+  100% { opacity: 1; transform: translateY(0) rotate(0deg); }
+}
+
+@keyframes pendulumSway {
+  0%, 100% { transform: rotate(-2.2deg); }
+  50% { transform: rotate(2.2deg); }
+}
+
+.hanging-letter-wrap {
+  transform-origin: top center;
+  animation:
+    hangDrop 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards,
+    pendulumSway 4.2s ease-in-out infinite 0.7s;
+}
+
+@keyframes amberAura {
+  0%, 100% {
+    box-shadow: 0 0 24px rgba(244, 205, 82, 0.4), inset 0 0 12px rgba(255, 255, 255, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 42px rgba(244, 205, 82, 0.75), inset 0 0 20px rgba(255, 255, 255, 0.4);
+  }
+}
+
+.amber-aura {
+  animation: amberAura 2.4s ease-in-out infinite;
+}
+
+.storm-clouds {
+  background:
+    radial-gradient(ellipse at 20% 18%, rgba(15, 23, 42, 0.94) 0%, transparent 58%),
+    radial-gradient(ellipse at 80% 24%, rgba(30, 27, 75, 0.9) 0%, transparent 55%),
+    radial-gradient(ellipse at 50% 62%, rgba(7, 11, 20, 0.96) 0%, transparent 78%);
+}
+
+.stage-3d {
+  perspective: 1200px;
+  transform-style: preserve-3d;
+}
+
+.holo-card {
+  transform-style: preserve-3d;
+  transition:
+    transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
+  will-change: transform;
+}
+
+.holo-card:hover {
+  box-shadow:
+    0 20px 48px -12px rgba(0, 229, 255, 0.16),
+    0 0 24px -6px rgba(132, 85, 239, 0.18);
+}
