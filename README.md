@@ -5,6 +5,8 @@
 [![Pydantic](https://img.shields.io/badge/Pydantic-v2-E92063.svg)](https://docs.pydantic.dev/)
 [![Tests](https://img.shields.io/badge/Tests-35%20Passed-brightgreen.svg)]()
 [![Gemini](https://img.shields.io/badge/LLM-Gemini%202.5%20Flash-4285F4.svg)](https://ai.google.dev/)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-000000.svg?logo=vercel)](https://ai-powered-website-link-analyzer.vercel.app/)
+[![API Docs](https://img.shields.io/badge/Swagger%20Docs-Render-46E3B7.svg?logo=render&logoColor=black)](https://ai-powered-website-link-analyzer.onrender.com/docs)
 
 A production-grade, asynchronous **FastAPI** service that analyzes any public website URL, safely extracts and cleans both static HTML and JavaScript-rendered content, enriches market context with live web search, and generates a structured **5-section business intelligence report** covering **Competitors, Target Search Queries, SEO Blueprint, Top 5 Services, and Target Audience**.
 
@@ -12,7 +14,22 @@ Developed in accordance with the [Chivox AI Practical Test Specification](https:
 
 ---
 
+## Live Deployment
+
+| Service | Platform | Live Link |
+|---|---|---|
+| **Interactive Web App** | Vercel | [https://ai-powered-website-link-analyzer.vercel.app](https://ai-powered-website-link-analyzer.vercel.app/) |
+| **REST API Endpoint (`POST`)** | Render | `https://ai-powered-website-link-analyzer.onrender.com/link-analysis` |
+| **Swagger API Docs (`/docs`)** | Render | [https://ai-powered-website-link-analyzer.onrender.com/docs](https://ai-powered-website-link-analyzer.onrender.com/docs) |
+| **Health Check (`GET`)** | Render | [https://ai-powered-website-link-analyzer.onrender.com/health](https://ai-powered-website-link-analyzer.onrender.com/health) |
+
+> *Note: On Render's free tier, the first request after inactivity may take ~30–50 seconds while the container wakes up.*
+
+---
+
 ## Table of Contents
+
+- [Live Deployment](#live-deployment)
 
 - [Key Features](#key-features)
 - [System Architecture](#system-architecture)
