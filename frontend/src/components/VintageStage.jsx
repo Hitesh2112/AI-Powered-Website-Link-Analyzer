@@ -8,19 +8,27 @@ export default function VintageStage({
   url,
   setUrl,
   errorMsg,
+  showRawJson = false,
+  setShowRawJson,
   onStart,
   onButtonRectChange,
 }) {
   const [visibleLetters, setVisibleLetters] = useState(0)
-  const [hoveredLetter, setHoveredLetter] = useState(null)
   const [showInput, setShowInput] = useState(false)
   const [stageTilt, setStageTilt] = useState({ rx: 0, ry: 0 })
   const [suctionVectors, setSuctionVectors] = useState({ letters: [], url: null, sub: null })
+  const [letterPhysics, setLetterPhysics] = useState(() =>
+    TITLE_CHARS.map(() => ({ x: 0, y: 0, rot: 0, glow: 0 }))
+  )
 
   const buttonRef = useRef(null)
   const letterRefs = useRef([])
   const urlBoxRef = useRef(null)
   const subtitleRef = useRef(null)
+  const mousePosRef = useRef({ x: -9999, y: -9999 })
+  const physStateRef = useRef(
+    TITLE_CHARS.map(() => ({ x: 0, y: 0, rot: 0, vx: 0, vy: 0, vrot: 0, glow: 0 }))
+  )
 
   // Staggered L->R hanging letter reveal
   useEffect(() => {
@@ -55,16 +63,103 @@ export default function VintageStage({
     return () => window.removeEventListener('resize', updateRect)
   }, [stage, showInput, onButtonRectChange])
 
-  // 3D mouse-parallax tilt on vintage stage
+  // Track mouse for both 3D room tilt and bell-like hanging letter proximity physics
   useEffect(() => {
     const onMove = (e) => {
-      if (stage !== 'reveal' && stage !== 'ready') return
-      const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1
-      const ny = (e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1
-      setStageTilt({ rx: -ny * 4.5, ry: nx * 5.5 })
+      mousePosRef.current = { x: e.clientX, y: e.clientY }
+      if (stage === 'reveal' || stage === 'ready') {
+        const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1
+        const ny = (e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1
+        setStageTilt({ rx: -ny * 3.5, ry: nx * 4.5 })
+      }
+    }
+    const onLeave = () => {
+      mousePosRef.current = { x: -9999, y: -9999 }
     }
     window.addEventListener('mousemove', onMove, { passive: true })
-    return () => window.removeEventListener('mousemove', onMove)
+    window.addEventListener('mouseleave', onLeave)
+    return () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseleave', onLeave)
+    }
+  }, [stage])
+
+  // Real spring-pendulum physics for hanging letters/bells when cursor approaches
+  useEffect(() => {
+    if (stage !== 'reveal' && stage !== 'ready') return
+    let rafId
+    const PROXIMITY_RADIUS = 175
+
+    const tick = () => {
+      const mx = mousePosRef.current.x
+      const my = mousePosRef.current.y
+      const states = physStateRef.current
+      let changed = false
+
+      for (let i = 0; i < TITLE_CHARS.length; i++) {
+        if (TITLE_CHARS[i] === ' ') continue
+        const el = letterRefs.current[i]
+        const st = states[i]
+        let targetX = 0
+        let targetY = 0
+        let targetRot = 0
+        let targetGlow = 0
+
+        if (el && mx > -1000) {
+          const r = el.getBoundingClientRect()
+          const lx = r.left + r.width / 2
+          const ly = r.top + r.height / 2
+          const dx = mx - lx
+          const dy = my - ly
+          const dist = Math.hypot(dx, dy)
+
+          if (dist < PROXIMITY_RADIUS) {
+            const influence = Math.pow(1 - dist / PROXIMITY_RADIUS, 1.35)
+            // Move gently in the direction of the cursor & swing like a suspended bell
+            targetX = Math.max(-18, Math.min(18, dx * 0.22 * influence))
+            targetY = Math.max(-10, Math.min(12, dy * 0.14 * influence))
+            targetRot = Math.max(-16, Math.min(16, -dx * 0.16 * influence))
+            targetGlow = influence
+          }
+        }
+
+        // Spring-damper integration
+        const stiffness = 0.14
+        const damping = 0.76
+        st.vx = (st.vx + (targetX - st.x) * stiffness) * damping
+        st.vy = (st.vy + (targetY - st.y) * stiffness) * damping
+        st.vrot = (st.vrot + (targetRot - st.rot) * stiffness) * damping
+        st.x += st.vx
+        st.y += st.vy
+        st.rot += st.vrot
+        st.glow += (targetGlow - st.glow) * 0.18
+
+        if (
+          Math.abs(st.vx) > 0.01 ||
+          Math.abs(st.vy) > 0.01 ||
+          Math.abs(st.vrot) > 0.01 ||
+          Math.abs(st.x) > 0.05 ||
+          st.glow > 0.01
+        ) {
+          changed = true
+        }
+      }
+
+      if (changed) {
+        setLetterPhysics(
+          states.map((s) => ({
+            x: Number(s.x.toFixed(2)),
+            y: Number(s.y.toFixed(2)),
+            rot: Number(s.rot.toFixed(2)),
+            glow: Number(s.glow.toFixed(2)),
+          }))
+        )
+      }
+      rafId = requestAnimationFrame(tick)
+    }
+
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
   }, [stage])
 
   // Compute exact pixel vectors toward screen center when portal opens
@@ -114,36 +209,44 @@ export default function VintageStage({
 
       {/* Ornate Vintage Frame with Corner Brackets */}
       <div
-        className={`fixed inset-6 border border-vintage-gold/15 rounded-xl pointer-events-none z-10 transition-all duration-700 ${
+        className={`fixed inset-5 sm:inset-7 border border-vintage-gold/15 rounded-2xl pointer-events-none z-10 transition-all duration-700 ${
           isPortal ? 'scale-0 opacity-0 rotate-12' : 'scale-100 opacity-100'
         }`}
       >
-        <div className="absolute -top-px -left-px w-6 h-6 border-t-2 border-l-2 border-vintage-gold/50 rounded-tl-xl" />
-        <div className="absolute -top-px -right-px w-6 h-6 border-t-2 border-r-2 border-vintage-gold/50 rounded-tr-xl" />
-        <div className="absolute -bottom-px -left-px w-6 h-6 border-b-2 border-l-2 border-vintage-gold/50 rounded-bl-xl" />
-        <div className="absolute -bottom-px -right-px w-6 h-6 border-b-2 border-r-2 border-vintage-gold/50 rounded-br-xl" />
+        <div className="absolute -top-px -left-px w-7 h-7 border-t-2 border-l-2 border-vintage-gold/55 rounded-tl-2xl" />
+        <div className="absolute -top-px -right-px w-7 h-7 border-t-2 border-r-2 border-vintage-gold/55 rounded-tr-2xl" />
+        <div className="absolute -bottom-px -left-px w-7 h-7 border-b-2 border-l-2 border-vintage-gold/55 rounded-bl-2xl" />
+        <div className="absolute -bottom-px -right-px w-7 h-7 border-b-2 border-r-2 border-vintage-gold/55 rounded-br-2xl" />
       </div>
 
       {/* 3D Mouse-Parallax Content Stage */}
       <div
-        className="relative z-20 w-full max-w-3xl flex flex-col items-center text-center gap-8 transition-transform duration-150 ease-out"
+        className="relative z-20 w-full max-w-5xl flex flex-col items-center text-center gap-10 transition-transform duration-150 ease-out"
         style={{
           transform: isPortal
             ? 'none'
             : `perspective(1200px) rotateX(${stageTilt.rx}deg) rotateY(${stageTilt.ry}deg)`,
         }}
       >
-        {/* Hanging Letters Suspended from Golden Threads */}
+        {/* Wall-Hanging Brass Rod + Bell-Suspended Letters */}
         <div
           className="relative flex flex-col items-center w-full"
           style={{ transform: isPortal ? 'none' : 'translateZ(36px)' }}
         >
-          <div className="flex items-start justify-center flex-wrap gap-x-1 md:gap-x-2">
+          {/* Horizontal Brass Mounting Rod */}
+          <div
+            className={`w-full max-w-3xl h-[2px] bg-gradient-to-r from-transparent via-vintage-gold/65 to-transparent rounded-full transition-opacity duration-500 ${
+              isPortal ? 'opacity-0' : 'opacity-100'
+            }`}
+          />
+
+          <div className="flex items-start justify-center flex-wrap gap-x-1.5 sm:gap-x-2.5 md:gap-x-3.5 px-2">
             {TITLE_CHARS.map((ch, idx) => {
               const isVisible = idx < visibleLetters
               const isSpace = ch === ' '
-              const isHovered = hoveredLetter === idx
               const vec = suctionVectors.letters[idx] || { dx: 0, dy: 0 }
+              const phys = letterPhysics[idx] || { x: 0, y: 0, rot: 0, glow: 0 }
+
               const portalStyle = isPortal
                 ? {
                     transform: `translate(${vec.dx}px, ${vec.dy}px) rotate(${
@@ -162,35 +265,58 @@ export default function VintageStage({
                   ref={(el) => {
                     letterRefs.current[idx] = el
                   }}
-                  onMouseEnter={() => setHoveredLetter(idx)}
-                  onMouseLeave={() => setHoveredLetter(null)}
                   style={portalStyle}
                   className={`flex flex-col items-center cursor-default ${
                     isVisible && !isPortal
                       ? 'hanging-letter-wrap'
                       : isPortal
                       ? ''
-                      : 'opacity-0 -translate-y-12'
+                      : 'opacity-0 -translate-y-14'
                   }`}
                 >
+                  {/* Inner spring-physics container for cursor bell-sway */}
                   <div
-                    className={`w-px h-10 md:h-14 bg-gradient-to-b from-vintage-gold/10 via-vintage-gold/60 to-vintage-gold transition-opacity duration-200 ${
-                      isSpace || isPortal ? 'opacity-0' : ''
-                    }`}
-                  />
-                  <span
-                    className={`font-display font-bold text-3xl sm:text-5xl md:text-[56px] text-vintage-gold tracking-wider select-none transition-transform duration-200 drop-shadow-[0_2px_14px_rgba(233,195,73,0.3)] ${
-                      isSpace ? 'w-4 md:w-6' : ''
-                    }`}
-                    style={{
-                      transform:
-                        isHovered && (stage === 'reveal' || stage === 'ready')
-                          ? 'rotateY(22deg) scale(1.14)'
-                          : 'rotateY(0deg) scale(1)',
-                    }}
+                    className="flex flex-col items-center origin-top"
+                    style={
+                      !isPortal
+                        ? {
+                            transform: `translate3d(${phys.x}px, ${phys.y}px, 0) rotate(${phys.rot}deg)`,
+                          }
+                        : undefined
+                    }
                   >
-                    {isSpace ? '\u00A0' : ch}
-                  </span>
+                    {/* Hanging Golden Thread */}
+                    <div
+                      className={`w-px h-10 sm:h-12 md:h-16 bg-gradient-to-b from-vintage-gold/25 via-vintage-gold/70 to-vintage-gold transition-opacity duration-200 ${
+                        isSpace || isPortal ? 'opacity-0' : ''
+                      }`}
+                    />
+                    {/* Ornate Brass Bell / Bead Finial */}
+                    {!isSpace && !isPortal && (
+                      <div
+                        className="w-2.5 h-2.5 rounded-full bg-gradient-to-br from-[#FFF3C4] to-[#B8860B] -mt-0.5 mb-1 transition-transform"
+                        style={{
+                          boxShadow: `0 0 ${8 + phys.glow * 16}px rgba(233, 195, 73, ${
+                            0.45 + phys.glow * 0.55
+                          })`,
+                          transform: `scale(${1 + phys.glow * 0.25})`,
+                        }}
+                      />
+                    )}
+                    {/* Sculpted Large Cinzel Decorative Letter */}
+                    <span
+                      className={`font-display font-black text-4xl sm:text-6xl md:text-[74px] leading-none tracking-wider select-none bg-gradient-to-b from-[#FFF5CC] via-[#E9C349] to-[#B6831B] bg-clip-text text-transparent ${
+                        isSpace ? 'w-5 sm:w-8 md:w-10' : ''
+                      }`}
+                      style={{
+                        filter: `drop-shadow(0 6px ${14 + phys.glow * 14}px rgba(233, 195, 73, ${
+                          0.25 + phys.glow * 0.4
+                        }))`,
+                      }}
+                    >
+                      {isSpace ? '\u00A0' : ch}
+                    </span>
+                  </div>
                 </div>
               )
             })}
@@ -208,7 +334,7 @@ export default function VintageStage({
                   }
                 : undefined
             }
-            className={`font-body text-sm sm:text-base text-dark-on-surface-variant max-w-lg text-pretty mt-4 transition-opacity duration-500 ${
+            className={`font-body text-base sm:text-lg text-dark-on-surface-variant max-w-xl text-pretty mt-6 transition-opacity duration-500 ${
               showInput ? 'opacity-100' : 'opacity-0'
             }`}
           >
@@ -216,17 +342,17 @@ export default function VintageStage({
           </p>
         </div>
 
-        {/* Circular-Rectangle URL Input Box + Preset Pills */}
+        {/* Elevated Editorial Control Panel for URL Input & Button */}
         <form
           onSubmit={(e) => {
             e.preventDefault()
             onStart()
           }}
-          className="w-full flex flex-col items-center gap-6"
+          className="w-full max-w-2xl flex flex-col items-center gap-7"
         >
           <div
             ref={urlBoxRef}
-            className={`w-full max-w-xl transition-all duration-500 ease-out ${
+            className={`w-full transition-all duration-500 ease-out ${
               showInput ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
             }`}
             style={
@@ -241,31 +367,63 @@ export default function VintageStage({
             }
           >
             <div className="relative flex items-center">
-              <Globe className="w-5 h-5 text-vintage-gold absolute left-5 pointer-events-none" />
+              <Globe className="w-5 h-5 text-vintage-gold absolute left-6 pointer-events-none" />
               <input
                 type="text"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://stripe.com"
                 disabled={stage !== 'ready' && stage !== 'reveal'}
-                className="w-full rounded-full bg-dark-surface-container-high/90 border border-vintage-gold/45 pl-12 pr-6 py-4 font-mono text-sm sm:text-base text-vintage-cream placeholder:text-dark-outline focus:border-vintage-gold focus:outline-none focus:ring-2 focus:ring-vintage-gold/40 shadow-lg transition-all"
+                className="w-full rounded-full bg-dark-surface-container-high/90 border-2 border-vintage-gold/45 pl-14 pr-7 py-4.5 py-4 font-mono text-base sm:text-lg text-vintage-cream placeholder:text-dark-outline focus:border-vintage-gold focus:outline-none focus:ring-2 focus:ring-vintage-gold/40 shadow-[0_12px_36px_rgba(0,0,0,0.5)] transition-all"
               />
             </div>
 
             {/* Quick-Try Preset Domain Pills */}
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-3">
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-4">
               <span className="font-mono text-xs text-dark-outline">Try:</span>
               {['https://stripe.com', 'https://linear.app', 'https://notion.so'].map((preset) => (
                 <button
                   key={preset}
                   type="button"
                   onClick={() => setUrl(preset)}
-                  className="px-3 py-1 rounded-full border border-vintage-gold/35 bg-vintage-espresso/90 font-mono text-xs text-vintage-gold hover:border-vintage-gold hover:bg-vintage-gold/10 transition-colors cursor-pointer"
+                  className="px-3.5 py-1 rounded-full border border-vintage-gold/35 bg-vintage-espresso/90 font-mono text-xs text-vintage-gold hover:border-vintage-gold hover:bg-vintage-gold/10 transition-colors cursor-pointer"
                 >
                   {preset.replace('https://', '')}
                 </button>
               ))}
             </div>
+
+            {/* Raw JSON Output Toggle */}
+            {setShowRawJson && (
+              <div className="flex items-center justify-center pt-4">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showRawJson}
+                  onClick={() => setShowRawJson((v) => !v)}
+                  className={`inline-flex items-center gap-3 px-4 py-1.5 rounded-full border transition-all cursor-pointer ${
+                    showRawJson
+                      ? 'border-vintage-gold bg-vintage-gold/15 text-vintage-gold'
+                      : 'border-vintage-gold/25 bg-vintage-espresso/75 text-dark-outline hover:border-vintage-gold/50'
+                  }`}
+                >
+                  <span className="font-mono text-xs tracking-wide">
+                    Include Raw JSON View
+                  </span>
+                  <span
+                    className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                      showRawJson ? 'bg-vintage-gold justify-end' : 'bg-[#332721] justify-start'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded-full transition-transform ${
+                        showRawJson ? 'bg-vintage-espresso' : 'bg-vintage-gold/60'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
           {errorMsg && !isStormOrLater && (
@@ -276,14 +434,14 @@ export default function VintageStage({
 
           {/* Pixel-Clustered "Let's Start" Button */}
           <div
-            className="relative pt-2 flex items-center justify-center min-h-[60px]"
+            className="relative pt-1 flex items-center justify-center min-h-[64px]"
             style={{ transform: 'translateZ(48px)' }}
           >
             <button
               ref={buttonRef}
               type="submit"
               disabled={!isReady}
-              className={`inline-flex items-center justify-center gap-2.5 px-9 py-3.5 rounded-full bg-dark-tertiary-container text-vintage-espresso font-body font-semibold text-base tracking-wide transition-all duration-500 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vintage-gold active:scale-95 cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-3 px-11 py-4 rounded-full bg-gradient-to-r from-[#F4CD52] via-[#E9C349] to-[#D4A024] text-vintage-espresso font-headline font-bold text-base sm:text-lg tracking-wider uppercase transition-all duration-500 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vintage-gold active:scale-95 cursor-pointer ${
                 isReady
                   ? 'amber-aura scale-100 opacity-100'
                   : stage === 'reveal'
@@ -291,7 +449,7 @@ export default function VintageStage({
                   : 'opacity-0 scale-50 pointer-events-none'
               }`}
             >
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-5 h-5" />
               <span>Let&apos;s Start</span>
             </button>
           </div>

@@ -16,6 +16,7 @@ export default function App() {
   const [apiResult, setApiResult] = useState(null)
   const [apiError, setApiError] = useState(null)
   const [apiSettled, setApiSettled] = useState(false)
+  const [showRawJson, setShowRawJson] = useState(false)
   const skipResolverRef = useRef(null)
 
   useEffect(() => {
@@ -57,12 +58,11 @@ export default function App() {
     setStage('shatter')
     await wait(680)  // Button & screen pixels shatter & fall
     setStage('portal')
-    await wait(1250) // Black-hole portal sucks letters, URL box & pixels, then dives in
+    await wait(1200) // Black-hole portal sucks letters, URL box, pixels & user camera in
     setStage('tunnel')
 
-    // Wait for both backend API AND at least 2.0s of 3D tunnel flight (can skip once API settles)
     const minTunnelWait = new Promise((resolve) => {
-      const t = setTimeout(resolve, 2000)
+      const t = setTimeout(resolve, 2100)
       skipResolverRef.current = () => {
         clearTimeout(t)
         resolve()
@@ -82,9 +82,8 @@ export default function App() {
       setApiResult(response)
     }
 
-    // Hyperspace warp-flash bridge into futuristic universe
     setStage('warp_exit')
-    await wait(420)
+    await wait(440)
     setStage('futuristic')
   }, [url])
 
@@ -112,16 +111,18 @@ export default function App() {
           <motion.div
             key="vintage-layer"
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0, scale: 1.18 }}
-            transition={{ duration: 0.6, ease: 'easeInOut' }}
-            className="relative z-10"
+            animate={{ opacity: 1, scale: 1, rotate: 0 }}
+            exit={{ opacity: 0, scale: 2.35, rotate: 8 }}
+            transition={{ duration: 0.72, ease: [0.65, 0, 0.35, 1] }}
+            className="relative z-10 origin-center"
           >
             <VintageStage
               stage={stage}
               url={url}
               setUrl={setUrl}
               errorMsg={errorMsg}
+              showRawJson={showRawJson}
+              setShowRawJson={setShowRawJson}
               onStart={handleStart}
               onButtonRectChange={setButtonRect}
             />
@@ -132,11 +133,11 @@ export default function App() {
         {showTunnel && (
           <motion.div
             key="tunnel-layer"
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: stage === 'warp_exit' ? 1.15 : 1 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.55, ease: 'easeInOut' }}
-            className="fixed inset-0 z-30"
+            transition={{ duration: 0.45, ease: 'easeInOut' }}
+            className="fixed inset-0 w-screen h-screen z-30"
           >
             <TimeTunnel3D
               accelerating={stage === 'warp_exit'}
@@ -159,6 +160,7 @@ export default function App() {
               result={apiResult}
               error={apiError}
               submittedUrl={url}
+              showRawJson={showRawJson}
               onReset={handleReset}
             />
           </motion.div>
@@ -171,9 +173,9 @@ export default function App() {
           <motion.div
             key="warp-flash"
             initial={{ opacity: 0 }}
-            animate={{ opacity: 0.94 }}
+            animate={{ opacity: 0.95 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.38, ease: 'easeInOut' }}
+            transition={{ duration: 0.4, ease: 'easeInOut' }}
             className="fixed inset-0 z-50 pointer-events-none bg-[radial-gradient(circle_at_center,#C3F5FF_0%,#00E5FF_40%,#070B14_100%)]"
           />
         )}
