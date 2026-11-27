@@ -1,18 +1,47 @@
 # Link Analyzer — AI-Powered Website Intelligence API
 
-![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?style=for-the-badge&logo=fastapi&logoColor=white)
-![Pydantic v2](https://img.shields.io/badge/Pydantic-v2-E92063?style=for-the-badge&logo=pydantic&logoColor=white)
-![Google Gemini](https://img.shields.io/badge/Gemini%202.5%20Flash-Primary%20LLM-4285F4?style=for-the-badge&logo=google&logoColor=white)
-![Playwright](https://img.shields.io/badge/Playwright-Adaptive%20SPA-2EAD33?style=for-the-badge&logo=playwright&logoColor=white)
+[![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
+[![Pydantic](https://img.shields.io/badge/Pydantic-v2-E92063.svg)](https://docs.pydantic.dev/)
+[![Tests](https://img.shields.io/badge/Tests-35%20Passed-brightgreen.svg)]()
+[![Gemini](https://img.shields.io/badge/LLM-Gemini%202.5%20Flash-4285F4.svg)](https://ai.google.dev/)
 
-A production-ready **FastAPI** intelligence engine that ingests any public website URL, verifies network and brand safety, adaptively extracts both static HTML and JavaScript-rendered Single-Page Applications (SPAs), enriches market context with live web search, and synthesizes a strictly typed, **5-section business intelligence report** via structured LLM inference.
+A production-grade, asynchronous **FastAPI** service that analyzes any public website URL, safely extracts and cleans both static HTML and JavaScript-rendered content, enriches market context with live web search, and generates a structured **5-section business intelligence report** covering **Competitors, Target Search Queries, SEO Blueprint, Top 5 Services, and Target Audience**.
+
+Developed in accordance with the [Chivox AI Practical Test Specification](https://github.com/chivoxai/practical-test/blob/main/link-analysis.md).
 
 ---
 
-## 1. System Architecture
+## Table of Contents
 
-### A. Layered Request Pipeline (Top-Down)
+- [Key Features](#key-features)
+- [System Architecture](#system-architecture)
+- [Input Validation & Security Guardrails](#input-validation--security-guardrails)
+- [Custom Error Handling](#custom-error-handling)
+- [LLM Platform Comparison & Cost Economics](#llm-platform-comparison--cost-economics)
+- [Project Structure](#project-structure)
+- [Configuration & Environment Variables](#configuration--environment-variables)
+- [Installation & Quickstart](#installation--quickstart)
+- [Sample Request & Full Structural Response](#sample-request--full-structural-response)
+- [Running the Test Suite](#running-the-test-suite)
+
+---
+
+## Key Features
+
+- **Adaptive Dual-Engine Extraction**: Fetches standard HTML/SSR websites in ~200–800ms via `HTTPX + BeautifulSoup4 + Trafilatura`, and automatically escalates to headless `Playwright` Chromium (blocking images, fonts, and CSS) when an empty client-side SPA shell (`#root`/`#app`) is detected.
+- **Multi-Layer SSRF & Brand-Safety Guardrails**: Blocks private/loopback/cloud-metadata IPs across all DNS resolutions and HTTP redirects (`SSRFProtectedAsyncTransport`), and screens URLs through a 3-tier brand-safety & content policy filter.
+- **4-Tier Content Cleaning & Token Budgeting**: Strips scripts, styles, SVGs, cookie banners, and footers while preserving 100% of Title, Meta, and Heading signals, truncating body copy at sentence boundaries to **~2,000 tokens** (>90% payload reduction).
+- **Live Competitor Enrichment**: Queries DuckDuckGo (`ddgs`) asynchronously for current industry competitors so Section 1 is grounded in real-time market signals rather than static training cutoffs.
+- **Resilient AI Engine Brain**: Uses native `google-genai` (`Gemini 2.5 Flash`) and `openai` (`GPT-4o-mini`) SDKs with strict Pydantic `response_schema` enforcement, automatic provider fallback, and a deterministic `MockProvider` for offline testing.
+- **Bounded LRU + TTL Cache**: Normalizes URLs (lowercasing host, stripping `utm_*` params and trailing slashes), hashes via `SHA-256`, and serves repeat requests in `<2ms` at zero LLM cost.
+- **Structured Observability**: `Loguru` terminal logging with operational badges plus rotating `logs/app.log` and per-section tree telemetry.
+
+---
+
+## System Architecture
+
+### 1. Layered Pipeline Flowchart
 
 ```mermaid
 flowchart TD
@@ -23,72 +52,89 @@ flowchart TD
     classDef ai fill:#3B0764,stroke:#C084FC,stroke-width:2px,color:#F3E8FF;
     classDef out fill:#042F2E,stroke:#2DD4BF,stroke-width:2px,color:#CCFBF1;
 
-    Client["Client Application / Frontend"]:::ingress --> L0
+    Client["Client / HTTP Caller"]:::ingress -->|POST /link-analysis| Gateway["FastAPI Gateway (:4000)<br/>app/main.py + link_analysis_controller.py"]:::ingress
 
-    subgraph L0["LEVEL 0 · API Ingress & Routing"]
-        Gateway["app/main.py (CORS, Lifespan, Global Exception Handlers)"]:::ingress
-        Controller["app/controllers/link_analysis_controller.py (POST /link-analysis, GET /health)"]:::ingress
-        Gateway --> Controller
+    Gateway --> Guard
+
+    subgraph Guard["LEVEL 1 · Security & Brand-Safety Guardrails"]
+        direction LR
+        Syntax["Syntax & Port Check<br/>(http/https, 80/443)"]:::guard --> SSRF["SSRF IP Filter<br/>(Async DNS + ipaddress)"]:::guard --> Policy["3-Tier Brand-Safety<br/>(Cloudflare 1.1.1.3 DoH + TLD)"]:::guard
     end
 
-    L0 --> L1
+    Guard -->|Safe Public URL| Cache{"LEVEL 2 · TTL Cache<br/>SHA-256(Normalized URL)"}:::cache
+    Cache -->|Cache Hit| Out(["200 OK · Cached JSON (<2ms)"]):::out
+    Cache -->|Cache Miss| Extract
 
-    subgraph L1["LEVEL 1 · Security & Brand-Safety Guardrails"]
-        Syntax["URL Syntax & Port Check (http/https, ports 80/443)"]:::guard
-        SSRF["SSRF Defense (Async DNS + ipaddress Private/Metadata Block)"]:::guard
-        Policy["3-Tier Brand-Safety Filter (Cloudflare Family DoH 1.1.1.3 + TLD + Meta)"]:::guard
-        Syntax --> SSRF --> Policy
+    subgraph Extract["LEVEL 3 · Adaptive Dual-Engine Extractor"]
+        FastHTTP["Fast HTTP Scraper<br/>(HTTPX + Sec-Fetch + BS4)"]:::extract --> SPACheck{"JS SPA Shell?<br/>(<250 chars / empty #root)"}:::extract
+        SPACheck -->|Yes| PW["Headless Playwright<br/>(Assets Blocked)"]:::extract
     end
 
-    L1 --> L2
+    SPACheck -->|No| Clean
+    PW --> Clean
 
-    subgraph L2["LEVEL 2 · Deduplication & Caching"]
-        Cache{"Bounded LRU + TTL Cache<br/>SHA-256(Normalized URL) · 500 Max · 1h TTL"}:::cache
+    subgraph Clean["LEVEL 4 · 4-Tier Cleaner & Live Enrichment"]
+        Budget["Trafilatura + 4-Tier Cleaner<br/>(~2,000 Input Tokens)"]:::extract --> Live["Live Competitor Search (ddgs)<br/>(5s Async Timeout)"]:::extract
     end
 
-    Cache -->|Cache Hit| Response
-    Cache -->|Cache Miss| L3
+    Clean --> Brain
 
-    subgraph L3["LEVEL 3 · Adaptive Dual-Engine Extraction"]
-        FastHTTP["Fast HTTP Scraper (HTTPX + Sec-Fetch Headers + BS4)"]:::extract
-        SPACheck{"SPA Shell Detected?<br/>(Visible text < 250 chars or empty #root/#app)"}:::extract
-        Playwright["Headless Chromium (Playwright)<br/>Blocks images/fonts/CSS for 4x speed"]:::extract
-        FastHTTP --> SPACheck
-        SPACheck -->|Yes| Playwright
+    subgraph Brain["LEVEL 5 · AI Engine Brain & Fallback"]
+        Gemini["Primary: Gemini 2.5 Flash<br/>(v1beta, response_schema)"]:::ai -->|On Error / Quota| OpenAI["Fallback: GPT-4o-mini<br/>(strict json_schema)"]:::ai
+        OpenAI -.->|No Keys Set| Mock["Offline MockProvider"]:::ai
     end
 
-    SPACheck -->|No| L4
-    Playwright --> L4
-
-    subgraph L4["LEVEL 4 · Cleaning, Token Budgeting & Live Enrichment"]
-        Cleaner["4-Tier Cleaner & Trafilatura<br/>Retains Metadata/Headings · Sentence-Truncated (~2,000 tokens)"]:::extract
-        LiveSearch["Live Competitor Web Search (ddgs)<br/>Async 5s Timeout · Conditional Dual Query"]:::extract
-        Cleaner --> LiveSearch
-    end
-
-    L4 --> L5
-
-    subgraph L5["LEVEL 5 · AI Engine Brain & Fallback Orchestrator"]
-        Gemini["Primary: Google Gemini (v1beta, response_schema, thinking_budget=0)"]:::ai
-        OpenAI["Fallback: OpenAI GPT-4o-mini (strict json_schema)"]:::ai
-        Mock["Offline CI/Demo: Deterministic MockProvider"]:::ai
-        Gemini -->|On Error / Quota| OpenAI
-        OpenAI -.->|No Keys Configured| Mock
-    end
-
-    L5 --> L6
-
-    subgraph L6["LEVEL 6 · Validation, Telemetry & Delivery"]
-        Audit["Per-Section Pydantic Audit & Colorful Loguru Logs (logs/app.log)"]:::out
-        Store["Store in TTL Cache"]:::out
-        Response["200 OK · Structured 5-Section JSON"]:::out
-        Audit --> Store --> Response
-    end
+    Brain --> OutLive(["LEVEL 6 · Per-Section Audit, Cache Store & 200 OK JSON"]):::out
 ```
 
----
+### 2. Component Architecture Diagram
 
-### B. End-to-End Execution Sequence
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│                       HTTP Client / Frontend (:5173)                    │
+└────────────────────────────────────┬────────────────────────────────────┘
+                                     │ POST /link-analysis {"url": "..."}
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    FastAPI Gateway & Controller (:4000)                 │
+│  • CORS, Lifespan, Global Exception Handlers (app/main.py)              │
+│  • Route Dispatch (app/controllers/link_analysis_controller.py)         │
+└────────────────────────────────────┬────────────────────────────────────┘
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                 Security, Guardrails & Cache (app/utils/)               │
+│  1. Syntax & Port Validator (http/https, ports 80/443, no credentials)  │
+│  2. SSRF Filter (socket.getaddrinfo + ipaddress + redirect transport)   │
+│  3. Brand-Safety Filter (Cloudflare 1.1.1.3 DoH + TLD + Meta Rating)    │
+│  4. Bounded LRU + TTL Cache (SHA-256 key, 500 entries, 3600s TTL)       │
+└────────────────────────────────────┬────────────────────────────────────┘
+                                     │ Cache Miss
+          ┌──────────────────────────┴──────────────────────────┐
+          ▼                                                     ▼
+┌───────────────────────────────────┐   ┌─────────────────────────────────┐
+│  Adaptive Extractor & Cleaner     │   │  Live Competitor Search         │
+│  • HTTPX + BS4 + Trafilatura      │   │  • DuckDuckGo (ddgs) async      │
+│  • Playwright SPA Fallback        │   │  • 5.0s timeout + graceful      │
+│  • 4-Tier Budget (~2,000 tokens)  │   │    fallback to AI knowledge     │
+└─────────────────┬─────────────────┘   └────────────────┬────────────────┘
+                  └──────────────────┬───────────────────┘
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                 AI Engine Brain (app/services/llm_service.py)           │
+│  • Primary : Google Gemini (v1beta, response_schema, thinking_budget=0) │
+│  • Fallback: OpenAI GPT-4o-mini (strict json_schema)                    │
+│  • Offline : Deterministic MockProvider (app/services/mock_provider.py) │
+│  • Output  : Per-Section Telemetry -> Loguru Console & logs/app.log     │
+└────────────────────────────────────┬────────────────────────────────────┘
+                                     │ HTTP 200 OK
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                LinkAnalysisResponse (5 Structured Sections)             │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3. End-to-End Request Sequence
 
 ```mermaid
 sequenceDiagram
@@ -125,51 +171,50 @@ sequenceDiagram
 
 ---
 
-## 2. Systematic Backend Breakdown
+## Input Validation & Security Guardrails
 
-### A. API Gateway & Controllers (`app/main.py`, `app/controllers/link_analysis_controller.py`)
-- **`app/main.py`**: Initializes FastAPI with lifespan hooks, CORS middleware, and global exception handlers mapping domain exceptions (`LinkAnalysisError`), request validation errors (`422`), and unexpected errors (`500`) to a uniform `ErrorResponse` contract.
-- **`app/controllers/link_analysis_controller.py`**: Exposes `GET /health` and `POST /link-analysis` via an `APIRouter`, delegating orchestration to `LinkAnalysisService`.
-
-### B. Security & Brand-Safety Guardrails (`app/utils/validators.py`, `app/utils/nsfw_filter.py`)
-- **Multi-Layer SSRF Protection**:
-  - Restricts schemes to `http`/`https` and destination ports to `80`/`443`, rejecting embedded `user:pass@` credentials.
-  - Performs pre-flight asynchronous DNS resolution (`socket.getaddrinfo`) and inspects all resolved IPv4/IPv6 addresses via Python's `ipaddress` module to block **Loopback** (`127.0.0.0/8`, `::1`), **Private RFC1918** (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), **Link-Local / Cloud Metadata** (`169.254.0.0/16`), **CGNAT** (`100.64.0.0/10`), **Multicast**, **Reserved**, and **IPv4-mapped IPv6** addresses.
-  - Enforces `SSRFProtectedAsyncTransport` on every HTTP redirect hop so `302` redirects cannot bypass validation.
-- **Three-Tier Brand-Safety & Content Policy Filter**:
-  - **Tier 1**: Asynchronous DNS-over-HTTPS query against Cloudflare Family (`1.1.1.3`) to screen policy-restricted or malicious domains.
-  - **Tier 2**: Domain TLD and keyword pattern heuristics for instant pre-fetch rejection.
-  - **Tier 3**: HTML `<meta name="rating">` inspection (`RTA-5042-1996-1400-1577-RTA`, `restricted`, `mature`) before any content reaches the LLM.
-
-### C. Bounded LRU + TTL Cache (`app/utils/cache.py`)
-- Normalizes URLs (lowercasing scheme/host, removing trailing slashes, fragments, and tracking parameters such as `utm_*`, `fbclid`, `gclid`) and hashes them with `SHA-256`.
-- Uses an `asyncio.Lock`-guarded `TTLCache(maxsize=500, ttl=3600)` so repeat queries resolve in `<2ms` at zero LLM cost, while supporting `"force_refresh": true` to bypass cache on demand.
-
-### D. Adaptive Dual-Engine Extractor & Token Budgeter (`app/services/website_extractor.py`, `app/services/content_cleaner.py`)
-- **Fast HTTP Scraper**: Uses `HTTPX` with modern browser `Sec-Fetch-*` headers and `SSRFProtectedAsyncTransport` to fetch standard HTML/SSR websites in ~200–800ms.
-- **SPA Escalation**: `detect_spa_shell` checks if visible text is `<250` characters or contains an empty `#root`/`#app`/`__next` mount node. If triggered, `fetch_with_playwright` launches headless Chromium while aborting `image`, `media`, `font`, and `stylesheet` requests for 4x faster hydration, logging any timeout/crash cleanly and falling back gracefully.
-- **4-Tier Content Prioritization & Filtering**:
-  - **Noise Purge**: Removes `<script>`, `<style>`, `<noscript>`, `<svg>`, `<canvas>`, `<iframe>`, `<form>`, `<button>`, plus cookie/GDPR/footer/modal nodes.
-  - **Tier 1 (Never Truncated)**: URL, `<title>`, `<meta name="description">`, OpenGraph tags, `<h1>`.
-  - **Tier 2**: `<h2>`/`<h3>` subheadings and `<nav>` service links.
-  - **Tier 3**: Main body text extracted via `Trafilatura` (with BeautifulSoup `<p>`/`<li>` fallback), truncated cleanly at **sentence boundaries** to keep total input around **~2,000 tokens**.
-  - **Tier 4**: `<details>` FAQ snippets.
-
-### E. Live Competitor Search & AI Engine Brain (`app/services/competitor_search.py`, `app/services/llm_service.py`, `app/services/mock_provider.py`)
-- **Live Competitor Enrichment**: Queries DuckDuckGo (`ddgs`) asynchronously (`5.0s` timeout) for `"{brand} competitors alternatives"` (with a conditional secondary query if `<5` snippets return) so competitor analysis reflects current market players rather than static training cutoffs.
-- **Native SDK Orchestrator**:
-  - **Primary (`GeminiProvider`)**: Uses `google-genai` targeting `v1beta` with `response_schema=LinkAnalysisPayload`, `temperature=0.2`, and `ThinkingConfig(thinking_budget=0)` for `2.5` models—cutting structured JSON latency significantly while wrapped in `asyncio.to_thread`.
-  - **Fallback (`OpenAIProvider`)**: Uses `AsyncOpenAI` with strict `response_format=LinkAnalysisPayload` if the primary provider fails or hits quota.
-  - **Offline (`MockProvider`)**: Isolated in `app/services/mock_provider.py` for deterministic offline testing and CI/CD.
-- **Observability & Error Handling (`app/utils/logger.py`, `app/utils/exceptions.py`)**:
-  - `Loguru` outputs color-coded terminal badges (`🚀 BOOT`, `▶ REQUEST`, `🛡️ SECURITY`, `🔞 NSFW_GUARD`, `⚡ CACHE`, `🕸️ SCRAPER`, `🧹 CLEANER`, `🔍 LIVE_SEARCH`, `🧠 AI_ENGINE`) plus a clean rotating `logs/app.log` and per-section tree telemetry (`├─` / `└─`).
-  - Typed exceptions map cleanly to HTTP status codes: `400` (`INVALID_URL`, `SSRF_SECURITY_VIOLATION`, `CONTENT_POLICY_VIOLATION`), `422` (`EMPTY_CONTENT`), `502` (`WEBSITE_UNREACHABLE`), and `503` (`LLM_PROVIDER_ERROR`).
+| Check | Rule Enforced | Implementation |
+|---|---|---|
+| **URL Scheme** | Only `http` and `https` permitted (`ftp`, `file`, `javascript` rejected) | `validate_url_syntax()` |
+| **Ports & Auth** | Only standard ports `80` and `443` allowed; embedded `user:pass@` blocked | `validate_url_syntax()` |
+| **SSRF IP Filter** | Blocks Loopback (`127.0.0.0/8`, `::1`), Private RFC1918 (`10/8`, `172.16/12`, `192.168/16`), Cloud Metadata (`169.254.0.0/16`), CGNAT (`100.64/10`), Multicast, and IPv4-mapped IPv6 | `verify_ssrf_safe()` |
+| **Redirect Safety** | Every HTTP `3xx` redirect hop is re-validated before connecting | `SSRFProtectedAsyncTransport` |
+| **Brand Safety** | Screens domains via Cloudflare Family DoH (`1.1.1.3`), restricted TLD/domain patterns, and HTML `<meta name="rating">` compliance tags | `verify_url_safe_from_nsfw()` |
 
 ---
 
-## 3. LLM Platform Comparison & Cost Economics
+## Custom Error Handling
 
-### A. Active Production Model Matrix
+All domain and validation errors return a uniform `ErrorResponse` JSON contract without leaking internal stack traces:
+
+| HTTP Status | Error Code | Trigger Condition |
+|---|---|---|
+| `400 Bad Request` | `INVALID_URL` | Missing/malformed URL, unsupported scheme, restricted port, or DNS failure |
+| `400 Bad Request` | `SSRF_SECURITY_VIOLATION` | URL or redirect resolves to a private, loopback, or cloud-metadata IP |
+| `400 Bad Request` | `CONTENT_POLICY_VIOLATION` | Domain or HTML metadata flagged by the 3-tier brand-safety filter |
+| `422 Unprocessable Entity` | `REQUEST_VALIDATION_ERROR` | Malformed JSON request body |
+| `422 Unprocessable Entity` | `EMPTY_CONTENT` | Target page contains zero extractable text or metadata |
+| `502 Bad Gateway` | `WEBSITE_UNREACHABLE` | Target site timed out, refused connection, or returned `4xx`/`5xx` |
+| `503 Service Unavailable` | `LLM_PROVIDER_ERROR` | All configured LLM providers failed or timed out |
+
+#### Sample Error Response (`400 Bad Request`)
+```json
+{
+  "success": false,
+  "error": "SSRF_SECURITY_VIOLATION",
+  "message": "SSRF Protection: '169.254.169.254' resolved to restricted internal address (Link-local / Cloud Metadata address).",
+  "details": {
+    "url": "http://169.254.169.254/latest/meta-data/",
+    "ip": "169.254.169.254"
+  }
+}
+```
+
+---
+
+## LLM Platform Comparison & Cost Economics
+
+### 1. Active Production Model Comparison
 
 | Provider | Active Model | Input / 1M Tokens | Output / 1M Tokens | Expected Latency | Context Window | Native JSON Schema | Recommendation |
 |---|---|---|---|---|---|---|---|
@@ -180,33 +225,31 @@ sequenceDiagram
 
 *(Excluded deprecated/discontinued models: `gpt-3.5-turbo`, `text-davinci-003`, `gemini-1.0-pro`, `gemini-1.5-flash`, `claude-2.1`, `claude-instant-1.2`.)*
 
-### B. Explicit Cost Calculations Per Model
+### 2. Explicit Cost Calculations Per Model
 
 With 4-tier content cleaning and token budgeting, an average analysis consumes **$T_{in} = 2{,}000$ input tokens** and **$T_{out} = 1{,}200$ output tokens**:
 
 $$\text{Total Cost} = \left(\frac{T_{in}}{1{,}000{,}000} \times P_{in}\right) + \left(\frac{T_{out}}{1{,}000{,}000} \times P_{out}\right)$$
 
-1. **Google Gemini 2.5 Flash** ($P_{in} = \$0.10$, $P_{out} = \$0.40$):
-   - $\frac{2{,}000}{1{,}000{,}000} \times \$0.10 + \frac{1{,}200}{1{,}000{,}000} \times \$0.40 = \$0.00020 + \$0.00048 = \mathbf{\$0.00068}$ / analysis (**\$0.68** per 1,000 | **\$6.80** per 10,000)
-2. **OpenAI GPT-4o-mini** ($P_{in} = \$0.15$, $P_{out} = \$0.60$):
-   - $\frac{2{,}000}{1{,}000{,}000} \times \$0.15 + \frac{1{,}200}{1{,}000{,}000} \times \$0.60 = \$0.00030 + \$0.00072 = \mathbf{\$0.00102}$ / analysis (**\$1.02** per 1,000 | **\$10.20** per 10,000)
-3. **Anthropic Claude 3.5 Haiku** ($P_{in} = \$0.80$, $P_{out} = \$4.00$):
-   - $\frac{2{,}000}{1{,}000{,}000} \times \$0.80 + \frac{1{,}200}{1{,}000{,}000} \times \$4.00 = \$0.00160 + \$0.00480 = \mathbf{\$0.00640}$ / analysis (**\$6.40** per 1,000 | **\$64.00** per 10,000)
-4. **DeepSeek-V3** ($P_{in} = \$0.14$, $P_{out} = \$0.28$):
-   - $\frac{2{,}000}{1{,}000{,}000} \times \$0.14 + \frac{1{,}200}{1{,}000{,}000} \times \$0.28 = \$0.00028 + \$0.000336 = \mathbf{\$0.000616}$ / analysis (**\$0.62** per 1,000 | **\$6.16** per 10,000)
+| Model | Calculation ($2{,}000$ in + $1{,}200$ out) | Cost / 1 Analysis | Cost / 1,000 | Cost / 10,000 |
+|---|---|---|---|---|
+| **Gemini 2.5 Flash** | $\frac{2{,}000}{10^6}\times\$0.10 + \frac{1{,}200}{10^6}\times\$0.40$ | **$0.00068** | **$0.68** | **$6.80** |
+| **GPT-4o-mini** | $\frac{2{,}000}{10^6}\times\$0.15 + \frac{1{,}200}{10^6}\times\$0.60$ | **$0.00102** | **$1.02** | **$10.20** |
+| **Claude 3.5 Haiku** | $\frac{2{,}000}{10^6}\times\$0.80 + \frac{1{,}200}{10^6}\times\$4.00$ | **$0.00640** | **$6.40** | **$64.00** |
+| **DeepSeek-V3** | $\frac{2{,}000}{10^6}\times\$0.14 + \frac{1{,}200}{10^6}\times\$0.28$ | **$0.000616** | **$0.62** | **$6.16** |
 
-### C. Final LLM Recommendation
-- **Primary**: **Google Gemini (`gemini-2.5-flash` with `thinking_budget=0` or `gemini-2.5-flash-lite`)** — lowest cost (\$0.00068/URL), 1M context window, and native Pydantic schema enforcement.
-- **Fallback**: **OpenAI (`gpt-4o-mini`)** — automatic failover on API/quota errors.
-- **Cost Optimization**: >90% HTML size reduction via DOM purging, single-pass 5-section generation (5x savings vs. per-section calls), and 1-hour TTL caching.
+### 3. Final Recommendation & Cost Optimization
+- **Recommended Primary**: **Google Gemini (`gemini-2.5-flash` with `thinking_budget=0` / `gemini-2.5-flash-lite`)** — lowest cost (\$0.00068/URL), 1M context window, and native Pydantic schema enforcement.
+- **Fallback Model**: **OpenAI (`gpt-4o-mini`)** — automatic seamless failover on API or quota errors.
+- **Cost Optimizations**: >90% HTML size reduction via DOM purging, single-pass 5-section generation (5x savings vs. per-section calls), and 1-hour in-memory TTL caching.
 
 ---
 
-## 4. Project Structure
+## Project Structure
 
 ```text
 ├── app/
-│   ├── main.py                         # FastAPI app, lifespan, CORS, global exception handlers
+│   ├── main.py                         # FastAPI app, lifespan, CORS, exception handlers
 │   ├── config.py                       # Pydantic Settings (.env configuration)
 │   ├── schemas.py                      # Pydantic v2 request/response & 5-section schemas
 │   ├── controllers/
@@ -234,7 +277,27 @@ $$\text{Total Cost} = \left(\frac{T_{in}}{1{,}000{,}000} \times P_{in}\right) + 
 
 ---
 
-## 5. Setup, Execution & Testing
+## Configuration & Environment Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLM_PROVIDER` | `gemini` | Primary LLM provider (`gemini`, `openai`, or `mock`) |
+| `FALLBACK_LLM_PROVIDER` | `openai` | Secondary fallback provider on error/quota |
+| `GEMINI_API_KEY` | `""` | Google Gemini API key |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Active Gemini model (`gemini-2.5-flash` / `gemini-2.5-flash-lite`) |
+| `OPENAI_API_KEY` | `""` | OpenAI API key (optional fallback) |
+| `OPENAI_MODEL` | `gpt-4o-mini` | Active OpenAI model |
+| `LLM_TIMEOUT_SECONDS` | `45.0` | Timeout per LLM provider call |
+| `CACHE_TTL_SECONDS` | `3600` | In-memory cache expiration in seconds |
+| `CACHE_MAX_SIZE` | `500` | Maximum cached URL entries (LRU eviction) |
+| `MAX_INPUT_TOKENS` | `2000` | Token budget cap for cleaned website content |
+| `ENABLE_SSRF_PROTECTION` | `true` | Enable pre-flight DNS & IP range blocking |
+| `ENABLE_NSFW_FILTER` | `true` | Enable 3-tier brand-safety domain & meta filter |
+| `ENABLE_LIVE_COMPETITOR_SEARCH` | `true` | Enable live web search enrichment for competitors |
+
+---
+
+## Installation & Quickstart
 
 ```bash
 # 1. Create virtual environment & install dependencies
@@ -247,24 +310,18 @@ playwright install chromium
 
 # 3. Configure environment variables
 cp .env.example .env
-# Set GEMINI_API_KEY and/or OPENAI_API_KEY in .env
+# Add your GEMINI_API_KEY and/or OPENAI_API_KEY in .env
 
-# 4. Start the FastAPI server
+# 4. Run the FastAPI server on port 4000
 uvicorn app.main:app --host 0.0.0.0 --port 4000
 ```
 
-- **Swagger API Documentation**: `http://localhost:4000/docs`
-- **Health Endpoint**: `GET http://localhost:4000/health`
-
-### Automated Test Suite
-```bash
-.venv/bin/pytest -v
-```
-- **35 / 35 tests passing**, covering URL/SSRF validation, brand-safety filtering, noise purging & sentence-boundary token budgeting, SPA detection & Playwright fallback degradation, API contract validation, and TTL caching.
+- **Swagger UI Documentation**: `http://localhost:4000/docs`
+- **Health Check**: `GET http://localhost:4000/health`
 
 ---
 
-## 6. Sample API Request & Full Structural Response
+## Sample Request & Full Structural Response
 
 ### Request
 ```bash
@@ -525,3 +582,13 @@ curl -X POST http://localhost:4000/link-analysis \
   }
 }
 ```
+
+---
+
+## Running the Test Suite
+
+```bash
+.venv/bin/pytest -v
+```
+
+- **35 / 35 tests passing**, covering URL/SSRF validation, brand-safety filtering, noise purging & sentence-boundary token budgeting, SPA detection & Playwright fallback degradation, API contract validation, and TTL caching.
