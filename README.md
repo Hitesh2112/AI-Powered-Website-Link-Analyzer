@@ -10,8 +10,6 @@
 
 A production-grade, asynchronous **FastAPI** service that analyzes any public website URL, safely extracts and cleans both static HTML and JavaScript-rendered content, enriches market context with live web search, and generates a structured **5-section business intelligence report** covering **Competitors, Target Search Queries, SEO Blueprint, Top 5 Services, and Target Audience**.
 
-Developed in accordance with the [Chivox AI Practical Test Specification](https://github.com/chivoxai/practical-test/blob/main/link-analysis.md).
-
 ---
 
 ## Live Deployment
